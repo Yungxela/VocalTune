@@ -4,7 +4,8 @@
 
 VocalTuneAudioProcessor::VocalTuneAudioProcessor()
     : AudioProcessor(BusesProperties().withInput("Input", juce::AudioChannelSet::stereo(), true)
-                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
+                                       .withOutput("Output", juce::AudioChannelSet::stereo(), true)
+                                       .withInput("Sidechain", juce::AudioChannelSet::mono(), true)),
       apvts(*this, nullptr, "Parameters", createParameterLayout()),
       params(apvts)
 {
@@ -22,6 +23,14 @@ void VocalTuneAudioProcessor::prepareToPlay(double sr, int samplesPerBlock)
     keyDetector.prepare(sr, samplesPerBlock);
     scaleQuantizer.setSampleRate((float)sr);
     scaleQuantizer.reset();
+
+    latencySamples = pitchShifter.getLatencySamples();
+    int dryBufSize = latencySamples + samplesPerBlock * 2;
+    dryDelayBuffer.resize(dryBufSize, 0.0f);
+    dryDelayWritePos = 0;
+    playheadTime = 0.0;
+
+    setLatencySamples(latencySamples);
 }
 
 void VocalTuneAudioProcessor::releaseResources()
@@ -53,24 +62,51 @@ void VocalTuneAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     float outputGainLin = juce::Decibels::decibelsToGain(outputGainDb);
     float mixValue = params.mix->get() / 100.0f;
     float threshold = params.threshold->get() / 100.0f;
+    bool graphModeEnabled = params.graphMode->get();
 
     scaleQuantizer.setKey((int)params.key->get());
     scaleQuantizer.setScaleType(params.scaleType->getIndex());
     scaleQuantizer.setRetuneSpeed(params.retuneSpeed->get());
     pitchDetector.setThreshold(threshold);
 
-    bool soloMode = params.soloMode->get();
+    // Save original dry signal before any processing
+    std::vector<float> originalDry(numSamples);
+    for (int i = 0; i < numSamples; ++i)
+        originalDry[i] = mainInputOutput[i];
 
+    // Apply input gain to processing buffer
     for (int i = 0; i < numSamples; ++i)
         mainInputOutput[i] *= inputGainLin;
 
+    // Pitch detection
     pitchDetector.processBlock(mainInputOutput, numSamples);
-    keyDetector.processBlock(mainInputOutput, numSamples);
 
+    // Key detection - use sidechain input if available, else main input
+    bool hasSidechain = getBusCount(true) > 1 && getChannelCountOfBus(true, 1) > 0;
+    if (hasSidechain)
+    {
+        int scChannel = getChannelCountOfBus(true, 0);
+        if (scChannel < buffer.getNumChannels())
+        {
+            auto* scData = buffer.getReadPointer(scChannel);
+            keyDetector.processBlock(scData, numSamples);
+        }
+        else
+        {
+            keyDetector.processBlock(mainInputOutput, numSamples);
+        }
+    }
+    else
+    {
+        keyDetector.processBlock(mainInputOutput, numSamples);
+    }
+
+    // Auto-key detection
     if (params.autoKey->get() && keyDetector.hasDetection())
     {
         int detectedKey = keyDetector.getDetectedKeyIndex();
-        if (detectedKey != (int)params.key->get())
+        int currentKey = (int)params.key->get();
+        if (detectedKey != currentKey)
             params.key->setValueNotifyingHost(detectedKey / 11.0f);
     }
 
@@ -79,9 +115,35 @@ void VocalTuneAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     float confidence = pitchDetector.getConfidence();
     bool hasPitch = pitchDetector.isPitched();
 
+    // Graph mode: read user-drawn correction curve
+    float graphTargetMidi = -1.0f;
+    if (graphModeEnabled)
+    {
+        std::lock_guard<std::mutex> lock(correctionMutex);
+        if (!correctionPoints.empty())
+        {
+            double currentTime = playheadTime + numSamples / getSampleRate();
+            auto it = correctionPoints.rbegin();
+            while (it != correctionPoints.rend() && it->timeSeconds > currentTime)
+                ++it;
+            if (it != correctionPoints.rend())
+                graphTargetMidi = it->midiNote;
+        }
+    }
+
+    float correctionTarget = -1.0f;
     if (hasPitch && confidence > threshold && detectedMidi > 20.0f)
     {
-        float targetMidi = scaleQuantizer.quantize(detectedMidi, (float)getSampleRate());
+        float targetMidi;
+
+        if (graphModeEnabled && graphTargetMidi > 0.0f)
+        {
+            targetMidi = graphTargetMidi;
+        }
+        else
+        {
+            targetMidi = scaleQuantizer.quantize(detectedMidi, (float)getSampleRate());
+        }
 
         if (targetMidi > 0.0f)
         {
@@ -90,6 +152,8 @@ void VocalTuneAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
 
             if (pitchRatio > 0.5f && pitchRatio < 2.0f)
             {
+                correctionTarget = targetMidi;
+
                 if (getTotalNumInputChannels() > 1)
                 {
                     auto* channel2 = buffer.getWritePointer(1);
@@ -107,15 +171,26 @@ void VocalTuneAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         }
     }
 
+    // Formant shifting
     formantShifter.processBlock(mainInputOutput, mainInputOutput, numSamples,
                                  params.formantShift->get());
 
+    // Mix dry/wet with latency-matched dry signal
+    int dryBufSize = (int)dryDelayBuffer.size();
+    for (int i = 0; i < numSamples; ++i)
+    {
+        dryDelayBuffer[dryDelayWritePos] = originalDry[i];
+        dryDelayWritePos = (dryDelayWritePos + 1) % dryBufSize;
+    }
+
+    bool soloMode = params.soloMode->get();
     for (int i = 0; i < numSamples; ++i)
     {
         float wetSample = mainInputOutput[i];
-        float drySample = buffer.getReadPointer(0)[i] / inputGainLin;
-        float outSample;
+        int dryReadPos = (dryDelayWritePos - latencySamples - numSamples + i + dryBufSize * 2) % dryBufSize;
+        float drySample = dryDelayBuffer[dryReadPos];
 
+        float outSample;
         if (soloMode)
             outSample = wetSample;
         else
@@ -127,19 +202,22 @@ void VocalTuneAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     if (totalNumInputChannels > 1)
     {
         auto* channel2 = buffer.getWritePointer(1);
-        auto* input2 = buffer.getReadPointer(1);
         for (int i = 0; i < numSamples; ++i)
             channel2[i] *= outputGainLin;
     }
 
+    // Update display data
     displayPitch.store(detectedMidi);
-    displayTargetPitch.store(scaleQuantizer.getCurrentTarget());
+    displayTargetPitch.store(correctionTarget > 0.0f ? correctionTarget : detectedMidi);
     displayConfidence.store(confidence);
     displayHasPitch.store(hasPitch);
     displayDetectedKey.store(keyDetector.getDetectedKeyIndex());
     displayDetectedScale.store(keyDetector.getDetectedScaleType());
     displayDetectConfidence.store(keyDetector.getDetectionConfidence());
     displayHasDetection.store(keyDetector.hasDetection());
+
+    playheadTime += (double)numSamples / getSampleRate();
+    displayPlayhead.store(playheadTime);
 }
 
 void VocalTuneAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
@@ -154,6 +232,18 @@ void VocalTuneAudioProcessor::setStateInformation(const void* data, int sizeInBy
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml != nullptr)
         apvts.replaceState(juce::ValueTree::fromXml(*xml));
+}
+
+void VocalTuneAudioProcessor::setCorrectionPoints(const std::vector<CorrectionPoint>& points)
+{
+    std::lock_guard<std::mutex> lock(correctionMutex);
+    correctionPoints = points;
+}
+
+std::vector<CorrectionPoint> VocalTuneAudioProcessor::getCorrectionPoints() const
+{
+    std::lock_guard<std::mutex> lock(correctionMutex);
+    return correctionPoints;
 }
 
 juce::AudioProcessorEditor* VocalTuneAudioProcessor::createEditor()

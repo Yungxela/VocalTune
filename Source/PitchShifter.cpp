@@ -11,7 +11,6 @@ PitchShifter::PitchShifter()
     for (int i = 0; i < fftSize; ++i)
         window[i] = 0.5f * (1.0f - std::cos(2.0f * juce::MathConstants<float>::pi * i / (fftSize - 1)));
 
-    // Normalize window for perfect reconstruction with 75% overlap
     float winSum = 0.0f;
     for (int i = 0; i < fftSize; ++i)
         winSum += window[i] * window[i];
@@ -31,11 +30,12 @@ void PitchShifter::prepare(double sr, int maxBlockSize)
 {
     sampleRate = sr;
 
-    int totalDelay = fftSize + maxBlockSize;
-    inputBuffer.resize(totalDelay, 0.0f);
+    int bufferSize = fftSize * 2 + maxBlockSize;
+    inputBuffer.resize(bufferSize, 0.0f);
     outputBuffer.resize(fftSize, 0.0f);
-    accumulatedOutput.resize(totalDelay, 0.0f);
+    accumulatedOutput.resize(bufferSize, 0.0f);
     writePos = 0;
+    samplesAvailable = 0;
 
     std::fill(lastPhase.begin(), lastPhase.end(), 0.0f);
 
@@ -49,6 +49,7 @@ void PitchShifter::reset() noexcept
     std::fill(accumulatedOutput.begin(), accumulatedOutput.end(), 0.0f);
     std::fill(lastPhase.begin(), lastPhase.end(), 0.0f);
     writePos = 0;
+    samplesAvailable = 0;
 }
 
 void PitchShifter::processBlock(const float* input, float* output, int numSamples,
@@ -62,46 +63,45 @@ void PitchShifter::processBlock(const float* input, float* output, int numSample
         return;
     }
 
+    int bufSize = (int)inputBuffer.size();
+
+    // 1. Write input samples to ring buffer
     for (int i = 0; i < numSamples; ++i)
     {
         inputBuffer[writePos] = input[i];
-        writePos = (writePos + 1) % (int)inputBuffer.size();
+        writePos = (writePos + 1) % bufSize;
     }
+    samplesAvailable += numSamples;
 
-    int inputWritePos = writePos;
-    int available = numSamples;
-
-    while (available >= fftSize)
+    // 2. Process as many FFT frames as possible
+    int readPtr = (writePos - samplesAvailable + bufSize * 2) % bufSize;
+    while (samplesAvailable >= fftSize)
     {
-        int readPos = (inputWritePos - fftSize + (int)inputBuffer.size()) % (int)inputBuffer.size();
-
         for (int j = 0; j < fftSize; ++j)
-            tempBuffer[j] = inputBuffer[(readPos + j) % inputBuffer.size()];
+            tempBuffer[j] = inputBuffer[(readPtr + j) % bufSize];
 
         processFrame(tempBuffer.data(), outputBuffer.data(),
                      pitchShiftRatio, formantShift,
-                     preserveFormants,
-                     fftSize, hopSize);
+                     preserveFormants, fftSize, hopSize);
 
-        int outputDelay = fftSize;
-        int outputWritePos = (inputWritePos - outputDelay + (int)accumulatedOutput.size()) % (int)accumulatedOutput.size();
         for (int j = 0; j < fftSize; ++j)
         {
-            int idx = (outputWritePos + j) % (int)accumulatedOutput.size();
+            int idx = (readPtr + j) % (int)accumulatedOutput.size();
             accumulatedOutput[idx] += outputBuffer[j];
         }
 
-        inputWritePos = (inputWritePos + hopSize) % (int)inputBuffer.size();
-        available -= hopSize;
+        readPtr = (readPtr + hopSize) % bufSize;
+        samplesAvailable -= hopSize;
     }
 
+    // 3. Read output with fixed latency
+    int latency = fftSize - hopSize;
+    int outStart = (writePos - numSamples - latency + bufSize * 2) % bufSize;
     for (int i = 0; i < numSamples; ++i)
     {
-        int readPos = (writePos - numSamples + i + (int)accumulatedOutput.size()) % (int)accumulatedOutput.size();
-        int outputDelay = fftSize - hopSize;
-        int delayIdx = (readPos - outputDelay + (int)accumulatedOutput.size()) % (int)accumulatedOutput.size();
-        output[i] = accumulatedOutput[delayIdx];
-        accumulatedOutput[delayIdx] = 0.0f;
+        int idx = (outStart + i) % (int)accumulatedOutput.size();
+        output[i] = accumulatedOutput[idx];
+        accumulatedOutput[idx] = 0.0f;
     }
 }
 
@@ -205,7 +205,6 @@ void PitchShifter::spectralEnvelope(const std::complex<float>* spectrum,
     for (int i = numBins_; i < cepstrumSize; ++i)
         logMag[i] = 0.0f;
 
-    // IFFT of log magnitude to get cepstrum
     std::vector<std::complex<float>> cepstrum(cepstrumSize);
     for (int i = 0; i < cepstrumSize; ++i)
         cepstrum[i] = std::complex<float>(logMag[i], 0.0f);
@@ -213,7 +212,6 @@ void PitchShifter::spectralEnvelope(const std::complex<float>* spectrum,
     juce::dsp::FFT cepstrumFFT(fftOrder);
     cepstrumFFT.perform(cepstrum.data(), cepstrum.data(), true);
 
-    // Apply low-quefrency lifter
     float invSize = 1.0f / cepstrumSize;
     for (int i = 0; i < cepstrumSize; ++i)
     {
@@ -221,7 +219,6 @@ void PitchShifter::spectralEnvelope(const std::complex<float>* spectrum,
         cepstrum[i] *= coeff * invSize;
     }
 
-    // FFT back to get spectral envelope
     cepstrumFFT.perform(cepstrum.data(), cepstrum.data(), false);
 
     for (int i = 0; i < numBins_; ++i)

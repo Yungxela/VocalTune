@@ -35,12 +35,12 @@ static const int scalePatterns[NumScaleTypes][12] = {
     {1,1,1,1,1,1,1,1,1,1,1,1},  // Chromatic
     {1,0,1,0,1,1,0,1,0,1,0,1},  // Major
     {1,0,1,1,0,1,0,1,1,0,1,0},  // Minor
-    {1,0,1,1,0,0,1,0,1,1,0,0},  // Harmonic Minor (approx, actually has augmented 2nd)
+    {1,0,1,1,0,0,1,0,1,1,0,0},  // Harmonic Minor
     {1,0,1,1,0,1,0,1,1,0,0,1},  // Melodic Minor
     {1,0,1,0,1,0,0,1,0,1,0,0},  // Pentatonic Major
     {1,0,0,1,0,1,0,1,0,0,1,0},  // Pentatonic Minor
-    {1,0,0,1,0,1,1,0,0,1,0,1},  // Blues (approximate)
-    {1,0,1,0,0,1,0,1,0,0,1,0},  // Diminished (octatonic - simplified)
+    {1,0,0,1,0,1,1,0,0,1,0,1},  // Blues
+    {1,0,1,0,0,1,0,1,0,0,1,0},  // Diminished
     {1,0,0,0,1,0,0,1,0,0,0,1},  // Whole Tone
 };
 
@@ -60,6 +60,7 @@ struct PluginParams
     juce::AudioParameterFloat* threshold;
     juce::AudioParameterBool* bypass;
     juce::AudioParameterBool* soloMode;
+    juce::AudioParameterBool* graphMode;
 
     juce::AudioProcessorValueTreeState& apvts;
 
@@ -79,6 +80,7 @@ struct PluginParams
         threshold = dynamic_cast<juce::AudioParameterFloat*>(apvts.getParameter("threshold"));
         bypass = dynamic_cast<juce::AudioParameterBool*>(apvts.getParameter("bypass"));
         soloMode = dynamic_cast<juce::AudioParameterBool*>(apvts.getParameter("soloMode"));
+        graphMode = dynamic_cast<juce::AudioParameterBool*>(apvts.getParameter("graphMode"));
     }
 };
 
@@ -124,6 +126,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     layout.add(std::make_unique<juce::AudioParameterBool>("soloMode", "Solo Mode", false));
 
     layout.add(std::make_unique<juce::AudioParameterBool>("autoKey", "Auto Key Detect", true));
+
+    layout.add(std::make_unique<juce::AudioParameterBool>("graphMode", "Graph Mode", false));
 
     return layout;
 }

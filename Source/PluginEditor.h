@@ -3,6 +3,45 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 
+class PitchGraph : public juce::Component
+{
+public:
+    PitchGraph(VocalTuneAudioProcessor& p);
+
+    void paint(juce::Graphics& g) override;
+    void mouseDown(const juce::MouseEvent& e) override;
+    void mouseDrag(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
+    void mouseDoubleClick(const juce::MouseEvent& e) override;
+
+    void setPitchHistory(const std::vector<std::pair<double, float>>& history) { pitchHistory = history; }
+    void setPlayheadTime(double t) { playheadTime = t; }
+    void setHasPitch(bool h) { hasCurrentPitch = h; }
+
+    float timeToX(double time) const;
+    float midiToY(float midiNote) const;
+    double xToTime(float x) const;
+    float yToMidi(float y) const;
+
+private:
+    VocalTuneAudioProcessor& audioProcessor;
+    std::vector<std::pair<double, float>> pitchHistory;
+    double playheadTime = 0.0;
+    bool hasCurrentPitch = false;
+
+    int dragIndex = -1;
+    bool dragging = false;
+
+    static constexpr float minMidi = 36.0f;
+    static constexpr float maxMidi = 84.0f;
+    static constexpr double visibleDuration = 4.0;
+
+    void drawGrid(juce::Graphics& g, juce::Rectangle<float> area);
+    void drawPitchLine(juce::Graphics& g, juce::Rectangle<float> area);
+    void drawCorrectionPoints(juce::Graphics& g, juce::Rectangle<float> area);
+    int findNearestPoint(const juce::MouseEvent& e, juce::Rectangle<float> area, float maxDistPixels = 10.0f);
+};
+
 class VocalTuneAudioProcessorEditor : public juce::AudioProcessorEditor,
                                        public juce::Timer
 {
@@ -16,12 +55,13 @@ public:
 
 private:
     void drawKeyboard(juce::Graphics& g, juce::Rectangle<int> area);
-    void drawPitchGraph(juce::Graphics& g, juce::Rectangle<int> area);
     void drawVUMeter(juce::Graphics& g, juce::Rectangle<float> area, float level, bool isInput);
 
     VocalTuneAudioProcessor& audioProcessor;
 
-    juce::Slider keySlider;
+    PitchGraph pitchGraph;
+
+    juce::ComboBox keyCombo;
     juce::ComboBox scaleCombo;
     juce::Slider retuneSlider;
     juce::Slider formantSlider;
@@ -35,6 +75,7 @@ private:
     juce::ToggleButton bypassButton;
     juce::ToggleButton soloButton;
     juce::ToggleButton autoKeyButton;
+    juce::ToggleButton graphModeButton;
 
     juce::Label keyLabel;
     juce::Label scaleLabel;
@@ -54,8 +95,6 @@ private:
     juce::Label detectedKeyDisplay;
     juce::Label statusLabel;
 
-    juce::AudioProcessorValueTreeState::SliderAttachment keyAttachment;
-    juce::AudioProcessorValueTreeState::ComboBoxAttachment scaleAttachment;
     juce::AudioProcessorValueTreeState::SliderAttachment retuneAttachment;
     juce::AudioProcessorValueTreeState::SliderAttachment formantAttachment;
     juce::AudioProcessorValueTreeState::SliderAttachment vibratoRateAttachment;
@@ -68,9 +107,9 @@ private:
     juce::AudioProcessorValueTreeState::ButtonAttachment bypassAttachment;
     juce::AudioProcessorValueTreeState::ButtonAttachment soloAttachment;
     juce::AudioProcessorValueTreeState::ButtonAttachment autoKeyAttachment;
+    juce::AudioProcessorValueTreeState::ButtonAttachment graphModeAttachment;
 
-    std::vector<float> pitchHistory;
-    static constexpr int maxPitchHistory = 256;
+    std::vector<std::pair<double, float>> pitchHistory;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VocalTuneAudioProcessorEditor)
 };

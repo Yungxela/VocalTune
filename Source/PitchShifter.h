@@ -15,6 +15,8 @@ public:
                       bool preserveFormants) noexcept;
     void reset() noexcept;
 
+    int getLatencySamples() const noexcept { return fftSize - hopSize; }
+
 private:
     void processFrame(const float* inputFrame, float* outputFrame,
                       float pitchShiftRatio, float formantShift,
@@ -38,6 +40,7 @@ private:
     std::vector<float> outputBuffer;
     std::vector<float> accumulatedOutput;
     int writePos = 0;
+    int samplesAvailable = 0;
 
     std::vector<std::complex<float>> fftBuffer;
     std::vector<float> magnitude;

@@ -6,10 +6,10 @@
     <description>Most recent changes to VocalTune</description>
     <language>en</language>
     <item>
-      <title>Version 1.0.0</title>
-      <sparkle:version>1.0.0</sparkle:version>
-      <sparkle:releaseNotesLink>https://github.com/Yungxela/VocalTune/releases/tag/v1.0.0</sparkle:releaseNotesLink>
-      <enclosure url="https://github.com/Yungxela/VocalTune/releases/download/v1.0.0/VocalTune-v1.0.0-macOS.dmg"
+      <title>Version 1.1.0</title>
+      <sparkle:version>1.1.0</sparkle:version>
+      <sparkle:releaseNotesLink>https://github.com/Yungxela/VocalTune/releases/tag/v1.1.0</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/Yungxela/VocalTune/releases/download/v1.1.0/VocalTune-v1.1.0-macOS.dmg"
                  type="application/octet-stream"
                  sparkle:edSignature=""
                  length="0"/>

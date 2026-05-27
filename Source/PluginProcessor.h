@@ -7,6 +7,13 @@
 #include "ScaleQuantizer.h"
 #include "KeyDetector.h"
 #include "PluginParams.h"
+#include <vector>
+#include <mutex>
+
+struct CorrectionPoint {
+    double timeSeconds;
+    float midiNote;
+};
 
 class VocalTuneAudioProcessor : public juce::AudioProcessor
 {
@@ -52,7 +59,21 @@ public:
     std::atomic<int> displayDetectedScale{1};
     std::atomic<float> displayDetectConfidence{0.0f};
     std::atomic<bool> displayHasDetection{false};
+    std::atomic<double> displayPlayhead{0.0};
+
+    void setCorrectionPoints(const std::vector<CorrectionPoint>& points);
+    std::vector<CorrectionPoint> getCorrectionPoints() const;
+    double getPlayheadTime() const noexcept { return playheadTime; }
 
 private:
+    std::vector<float> dryDelayBuffer;
+    int dryDelayWritePos = 0;
+    double playheadTime = 0.0;
+
+    std::vector<CorrectionPoint> correctionPoints;
+    mutable std::mutex correctionMutex;
+
+    int latencySamples = 0;
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VocalTuneAudioProcessor)
 };
