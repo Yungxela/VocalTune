@@ -1,0 +1,56 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build tools
+        run: |
+          brew install cmake ninja
+
+      - name: Configure
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=17
+
+      - name: Build
+        run: |
+          cmake --build build --config Release
+
+      - name: Package DMG
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p package/VocalTune
+          cp -R build/VocalTune_artefacts/VST3/VocalTune.vst3 package/VocalTune/
+          cp -R build/VocalTune_artefacts/AU/VocalTune.component package/VocalTune/
+          cat > package/VocalTune/Install.command << 'EOF'
+          #!/bin/bash
+          echo "VocalTune Installer"
+          mkdir -p ~/Library/Audio/Plug-Ins/Components/
+          mkdir -p ~/Library/Audio/Plug-Ins/VST3/
+          cp -R "$(dirname "$0")/VocalTune.component" ~/Library/Audio/Plug-Ins/Components/
+          cp -R "$(dirname "$0")/VocalTune.vst3" ~/Library/Audio/Plug-Ins/VST3/
+          pluginkit -e use -i com.FatalAI.VocalTune 2>/dev/null
+          echo "Installation complete! Restart your DAW."
+          EOF
+          chmod +x package/VocalTune/Install.command
+          hdiutil create -srcfolder package -volname "VocalTune v$VERSION" \
+            -format UDZO -o "VocalTune-v$VERSION-macOS.dmg"
+
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: VocalTune-*.dmg
+          generate_release_notes: true
