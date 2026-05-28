@@ -15,17 +15,11 @@ public:
                       bool preserveFormants) noexcept;
     void reset() noexcept;
 
-    int getLatencySamples() const noexcept { return fftSize - hopSize; }
+    int getLatencySamples() const noexcept { return fftSize; }
 
 private:
     void processFrame(const float* inputFrame, float* outputFrame,
-                      float pitchShiftRatio, float formantShift,
-                      bool preserveFormants,
-                      int fftSize, int hopSize) noexcept;
-
-    void spectralEnvelope(const std::complex<float>* spectrum,
-                          float* envelope, int numBins,
-                          int numCepstralCoeffs) noexcept;
+                      float pitchShiftRatio, int fftSize_, int hopSize_) noexcept;
 
     static constexpr int fftOrder = 11;
     static constexpr int fftSize = 1 << fftOrder;
@@ -44,12 +38,11 @@ private:
 
     std::vector<std::complex<float>> fftBuffer;
     std::vector<float> magnitude;
-    std::vector<float> phase;
-    std::vector<float> lastPhase;
-    std::vector<float> envelope;
+    std::vector<float> analysisPhase;
+    std::vector<float> lastAnalysisPhase;
+    std::vector<float> synthesisPhase;
+    std::vector<float> shiftedMag;
     std::vector<float> tempBuffer;
 
     bool prepared = false;
-
-    juce::Random rng;
 };
